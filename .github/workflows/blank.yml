@@ -1,0 +1,1135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Dean's Dragon Quest</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden; background: #000;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    touch-action: manipulation;
+  }
+  #gameWrapper { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  
+  #hud {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    display: flex; justify-content: space-between; align-items: center;
+    pointer-events: none; z-index: 5;
+  }
+  .hud-badge {
+    font-size: 13px; font-weight: 900; color: #FFF;
+    background: rgba(10, 15, 30, 0.85);
+    padding: 6px 12px; border-radius: 14px;
+    border: 1px solid rgba(255,255,255,0.25);
+  }
+
+  /* Mobile Controls */
+  #controls {
+    position: absolute; bottom: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    pointer-events: none; z-index: 6;
+  }
+  .d-pad, .action-pad { display: flex; gap: 8px; pointer-events: auto; }
+  .ctrl-btn {
+    width: 54px; height: 54px; border-radius: 50%;
+    background: rgba(15, 20, 35, 0.85);
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    color: white; font-size: 20px; font-weight: bold;
+    display: flex; justify-content: center; align-items: center;
+  }
+  .ctrl-btn:active { background: rgba(255, 140, 0, 0.9); transform: scale(0.92); }
+  .btn-fire { background: rgba(220, 38, 38, 0.85); }
+  .btn-dash { background: rgba(245, 158, 11, 0.85); }
+  .btn-jump { background: rgba(2, 132, 199, 0.85); }
+
+  /* Overlay Modal */
+  #overlay {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    background: rgba(5, 5, 10, 0.95);
+    color: #fff; z-index: 999;
+  }
+  .title { font-size: 26px; font-weight: 900; color: #F59E0B; margin-bottom: 8px; text-align: center; }
+  .subtext { font-size: 14px; color: #E2E8F0; text-align: center; margin-bottom: 20px; padding: 0 20px; line-height: 1.5; }
+  .play-btn {
+    background: #FF5722; color: #FFF; font-size: 18px; font-weight: 900;
+    padding: 14px 36px; border-radius: 30px; border: 2px solid #FFF;
+    cursor: pointer; pointer-events: auto;
+  }
+</style>
+</head>
+<body>
+
+<div id="gameWrapper">
+  <div id="hud">
+    <div class="hud-badge">❤️ <span id="hpText">3</span></div>
+    <div class="hud-badge">⚡ <span id="chargeText">READY</span></div>
+    <div class="hud-badge" id="themeBadge" style="color:#FBBF24;">Stage 1</div>
+  </div>
+
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="controls">
+    <div class="d-pad">
+      <div class="ctrl-btn" id="btnLeft">◀</div>
+      <div class="ctrl-btn" id="btnRight">▶</div>
+    </div>
+    <div class="action-pad">
+      <div class="ctrl-btn btn-dash" id="btnDash">⚡</div>
+      <div class="ctrl-btn btn-fire" id="btnFire">🔥</div>
+      <div class="ctrl-btn btn-jump" id="btnJump">⏫</div>
+    </div>
+  </div>
+  
+  <div id="overlay">
+    <div class="title" id="overlayTitle">🐲 DRAGON QUEST</div>
+    <div class="subtext" id="overlaySub">
+      Jump over bottomless pits, shoot fireballs, and use <b>⚡ Fire Charge</b> across 10 unique worlds!
+    </div>
+    <button class="play-btn" id="actionBtn" type="button">START ADVENTURE</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlaySub = document.getElementById('overlaySub');
+  const actionBtn = document.getElementById('actionBtn');
+  const hpText = document.getElementById('hpText');
+  const chargeText = document.getElementById('chargeText');
+  const themeBadge = document.getElementById('themeBadge');
+
+  let width = 360, height = 640;
+  function resize() {
+    width = canvas.width = window.innerWidth || 360;
+    height = canvas.height = window.innerHeight || 640;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  let state = 'START';
+  let score = 0;
+  let stage = 1;
+  let frame = 0;
+  let camX = 0;
+  let lightningTimer = 0;
+
+  const THEMES = [
+    { name: "1. Cheddar Crags (Slides)", sky: ["#2a1703", "#6b3e09"], mtnFar: "#452405", mtnNear: "#783e08", plat: "#5c330a", platTop: "#F59E0B", flora: "cheeseMushrooms", weather: "pollen" },
+    { name: "2. Sesame Dunes (Trampolines)", sky: ["#3b1c08", "#854316"], mtnFar: "#4a240d", mtnNear: "#8a4519", plat: "#693310", platTop: "#FBBF24", flora: "palmTrees", weather: "sand" },
+    { name: "3. Serpent Highlands (Trains)", sky: ["#022c22", "#065f46"], mtnFar: "#033b2c", mtnNear: "#047857", plat: "#064e3b", platTop: "#34D399", flora: "jungleCanopy", weather: "rain" },
+    { name: "4. Elastic Peak (Bungee & Snow)", sky: ["#3b0764", "#701a75"], mtnFar: "#4a044e", mtnNear: "#86198f", plat: "#581c87", platTop: "#F472B6", flora: "tendrils", weather: "snow" },
+    { name: "5. Gateway Sanctuary (Portals)", sky: ["#082f49", "#0e7490"], mtnFar: "#0c4a6e", mtnNear: "#0284c7", plat: "#164e63", platTop: "#38BDF8", flora: "crystals", weather: "lightning" },
+    { name: "6. Oceanic Trench (Geysers)", sky: ["#03071e", "#0a2540"], mtnFar: "#05192d", mtnNear: "#0b3c5d", plat: "#0f2b48", platTop: "#22D3EE", flora: "corals", weather: "bubbles" },
+    { name: "7. Crispy Ridge (Crumbling Blocks)", sky: ["#450a0a", "#991b1b"], mtnFar: "#570d0d", mtnNear: "#b91c1c", plat: "#7f1d1d", platTop: "#F87171", flora: "goldenPines", weather: "smoke" },
+    { name: "8. Midnight Burger (Carousel)", sky: ["#180828", "#381259"], mtnFar: "#220a3b", mtnNear: "#4d197a", plat: "#3b0764", platTop: "#FBBF24", flora: "nightFerns", weather: "stars" },
+    { name: "9. Magma Caldera (Conveyors)", sky: ["#450a0a", "#7f1d1d"], mtnFar: "#5a0808", mtnNear: "#991b1b", plat: "#570d0d", platTop: "#FB923C", flora: "obsidianSpikes", weather: "embers" },
+    { name: "10. MONSTER STORM ARENA", sky: ["#09090b", "#18181b"], mtnFar: "#18181b", mtnNear: "#27272a", plat: "#18181b", platTop: "#EF4444", flora: "deadTrees", weather: "lightning" }
+  ];
+
+  const player = {
+    x: 70, y: 300, w: 32, h: 22,
+    vx: 0, vy: 0,
+    speed: 4.2, jumpPower: -11.0, gravity: 0.48,
+    grounded: true, hp: 3, facingRight: true, invuln: 90,
+    isCharging: false, chargeCooldown: 0, chargeTimer: 0
+  };
+
+  const keys = { left: false, right: false, jump: false };
+
+  function bindBtn(id, action) {
+    const el = document.getElementById(id);
+    const start = (e) => {
+      e.preventDefault();
+      if (action === 'left') keys.left = true;
+      if (action === 'right') keys.right = true;
+      if (action === 'jump') keys.jump = true;
+      if (action === 'fire') shoot();
+      if (action === 'dash') fireCharge();
+    };
+    const stop = (e) => {
+      e.preventDefault();
+      if (action === 'left') keys.left = false;
+      if (action === 'right') keys.right = false;
+      if (action === 'jump') keys.jump = false;
+    };
+    el.addEventListener('touchstart', start, { passive: false });
+    el.addEventListener('touchend', stop, { passive: false });
+    el.addEventListener('mousedown', start);
+    window.addEventListener('mouseup', stop);
+  }
+  bindBtn('btnLeft', 'left');
+  bindBtn('btnRight', 'right');
+  bindBtn('btnJump', 'jump');
+  bindBtn('btnFire', 'fire');
+  bindBtn('btnDash', 'dash');
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') keys.jump = true;
+    if (e.code === 'KeyF' || e.code === 'KeyZ') shoot();
+    if (e.code === 'KeyE' || e.code === 'KeyX' || e.code === 'ShiftLeft') fireCharge();
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') keys.jump = false;
+  });
+
+  actionBtn.addEventListener('click', startGame);
+  actionBtn.addEventListener('touchend', (e) => { e.preventDefault(); startGame(); });
+
+  let platforms = [];
+  let movingPlatforms = [];
+  let carousels = [];
+  let portals = [];
+  let geysers = [];
+  let floraObjects = [];
+  let weatherParticles = [];
+  let enemies = [];
+  let enemyProjectiles = [];
+  let fireballs = [];
+  let boss = null;
+  let particles = [];
+  let goalFlag = null;
+
+  function buildStage(stgIndex) {
+    resize();
+    stage = stgIndex;
+    let theme = THEMES[stage - 1];
+    themeBadge.innerText = theme.name;
+    platforms = [];
+    movingPlatforms = [];
+    carousels = [];
+    portals = [];
+    geysers = [];
+    floraObjects = [];
+    weatherParticles = [];
+    enemies = [];
+    enemyProjectiles = [];
+    fireballs = [];
+    boss = null;
+
+    let floorY = height - 70;
+
+    // Safe starting platform
+    player.x = 70;
+    player.y = floorY - player.h - 10;
+    player.vx = 0;
+    player.vy = 0;
+    player.grounded = true;
+    player.invuln = 90;
+    player.isCharging = false;
+
+    // Flora Scenery
+    for (let fx = 50; fx < 2800; fx += Math.floor(Math.random() * 120) + 90) {
+      floraObjects.push({ x: fx, y: floorY, type: theme.flora, h: Math.floor(Math.random() * 40) + 50 });
+    }
+
+    // Weather
+    for (let w = 0; w < 35; w++) {
+      weatherParticles.push({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        vx: (Math.random() - 0.5) * 2 - (theme.weather === 'rain' ? 2 : 0),
+        vy: theme.weather === 'snow' ? Math.random() * 1.5 + 0.8 : (theme.weather === 'rain' ? Math.random() * 6 + 6 : (theme.weather === 'bubbles' ? -Math.random() * 2 - 1 : Math.random() * 1 - 0.5)),
+        r: Math.random() * 3 + 1,
+        type: theme.weather
+      });
+    }
+
+    if (stage === 1) {
+      // 🧀 Stage 1: Melty Butter Slides & Deep Pits
+      platforms.push({ x: 0, y: floorY, w: 320, h: 80 });
+      platforms.push({ x: 400, y: floorY - 50, w: 220, h: 20, isSlide: true }); // Pit below!
+      platforms.push({ x: 700, y: floorY, w: 280, h: 80 });
+      platforms.push({ x: 1060, y: floorY - 70, w: 250, h: 20, isSlide: true }); // Pit below!
+      platforms.push({ x: 1400, y: floorY, w: 350, h: 80 });
+      platforms.push({ x: 1850, y: floorY - 90, w: 280, h: 20, isSlide: true });
+      platforms.push({ x: 2220, y: floorY, w: 500, h: 80 });
+
+      enemies.push(createEnemy(160, floorY - 26, 'cheese', 50, 280));
+      enemies.push(createEnemy(750, floorY - 26, 'cheeseBite', 710, 940));
+      enemies.push(createEnemy(1500, floorY - 26, 'cheese', 1420, 1700));
+      enemies.push(createEnemy(2350, floorY - 26, 'cheeseBite', 2250, 2650));
+      goalFlag = { x: 2600, y: floorY - 60, w: 32, h: 60 };
+    }
+    else if (stage === 2) {
+      // 🍔 Stage 2: Bouncy Sesame Trampolines Over Chasms
+      platforms.push({ x: 0, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 380, y: floorY - 10, w: 90, h: 24, isBouncy: true }); // Trampoline
+      platforms.push({ x: 530, y: floorY - 140, w: 180, h: 20 });
+      platforms.push({ x: 790, y: floorY - 10, w: 90, h: 24, isBouncy: true });
+      platforms.push({ x: 940, y: floorY - 150, w: 200, h: 20 });
+      platforms.push({ x: 1220, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 1600, y: floorY - 10, w: 90, h: 24, isBouncy: true });
+      platforms.push({ x: 1770, y: floorY - 160, w: 220, h: 20 });
+      platforms.push({ x: 2070, y: floorY - 10, w: 90, h: 24, isBouncy: true });
+      platforms.push({ x: 2250, y: floorY, w: 500, h: 80 });
+
+      enemies.push(createEnemy(560, floorY - 166, 'burger', 530, 680));
+      enemies.push(createEnemy(620, floorY - 166, 'pickleFlyer', 530, 680));
+      enemies.push(createEnemy(980, floorY - 176, 'burger', 940, 1100));
+      enemies.push(createEnemy(1300, floorY - 26, 'pickleFlyer', 1230, 1480));
+      enemies.push(createEnemy(1820, floorY - 186, 'burger', 1770, 1960));
+      goalFlag = { x: 2600, y: floorY - 60, w: 32, h: 60 };
+    }
+    else if (stage === 3) {
+      // 🐍 Stage 3: Riding Moving Snake Trains Over Pits
+      platforms.push({ x: 0, y: floorY, w: 300, h: 80 });
+      movingPlatforms.push({ x: 380, y: floorY - 50, w: 140, h: 20, minX: 360, maxX: 700, vx: 2.2, isSnake: true });
+      platforms.push({ x: 760, y: floorY - 110, w: 160, h: 20 });
+      movingPlatforms.push({ x: 980, y: floorY - 60, w: 150, h: 20, minX: 960, maxX: 1350, vx: -2.5, isSnake: true });
+      platforms.push({ x: 1420, y: floorY, w: 300, h: 80 });
+      movingPlatforms.push({ x: 1800, y: floorY - 70, w: 150, h: 20, minX: 1780, maxX: 2200, vx: 2.8, isSnake: true });
+      platforms.push({ x: 2280, y: floorY, w: 500, h: 80 });
+
+      enemies.push(createEnemy(790, floorY - 136, 'snake', 760, 900));
+      enemies.push(createEnemy(840, floorY - 136, 'spittingCobra', 760, 900));
+      enemies.push(createEnemy(1480, floorY - 26, 'snake', 1430, 1680));
+      enemies.push(createEnemy(2380, floorY - 26, 'spittingCobra', 2290, 2700));
+      goalFlag = { x: 2650, y: floorY - 60, w: 32, h: 60 };
+    }
+    else if (stage === 4) {
+      // 🤸 Stage 4: Bungee Trampolines & Low Gravity Voids
+      platforms.push({ x: 0, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 380, y: floorY - 20, w: 100, h: 18, isBouncy: true, isElastic: true });
+      platforms.push({ x: 560, y: floorY - 160, w: 140, h: 18 });
+      platforms.push({ x: 780, y: floorY - 20, w: 100, h: 18, isBouncy: true, isElastic: true });
+      platforms.push({ x: 960, y: floorY - 170, w: 150, h: 18 });
+      platforms.push({ x: 1200, y: floorY, w: 350, h: 80 });
+      platforms.push({ x: 1640, y: floorY - 20, w: 110, h: 18, isBouncy: true, isElastic: true });
+      platforms.push({ x: 1840, y: floorY - 170, w: 160, h: 18 });
+      platforms.push({ x: 2080, y: floorY - 20, w: 110, h: 18, isBouncy: true, isElastic: true });
+      platforms.push({ x: 2280, y: floorY, w: 500, h: 80 });
+
+      enemies.push(createEnemy(580, floorY - 186, 'stretch', 560, 680));
+      enemies.push(createEnemy(980, floorY - 196, 'elasticSlime', 960, 1090));
+      enemies.push(createEnemy(1280, floorY - 26, 'stretch', 1210, 1500));
+      enemies.push(createEnemy(1880, floorY - 196, 'elasticSlime', 1840, 1980));
+      goalFlag = { x: 2650, y: floorY - 60, w: 32, h: 60 };
+    }
+    else if (stage === 5) {
+      // 🚪 Stage 5: Warp Portals Over Spire Chasms
+      platforms.push({ x: 0, y: floorY, w: 350, h: 80 });
+      platforms.push({ x: 600, y: floorY - 90, w: 180, h: 20 });
+      platforms.push({ x: 1000, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 1580, y: floorY - 100, w: 180, h: 20 });
+      platforms.push({ x: 2050, y: floorY, w: 600, h: 80 });
+
+      portals.push({ x: 280, y: floorY - 50, targetX: 640, targetY: floorY - 140 });
+      portals.push({ x: 740, y: floorY - 140, targetX: 1050, targetY: floorY - 60 });
+      portals.push({ x: 1240, y: floorY - 50, targetX: 1620, targetY: floorY - 150 });
+      portals.push({ x: 1720, y: floorY - 150, targetX: 2100, targetY: floorY - 60 });
+
+      enemies.push(createEnemy(640, floorY - 116, 'door', 600, 750));
+      enemies.push(createEnemy(1100, floorY - 26, 'portalDrone', 1020, 1260));
+      enemies.push(createEnemy(1620, floorY - 126, 'door', 1580, 1730));
+      enemies.push(createEnemy(2250, floorY - 26, 'portalDrone', 2080, 2550));
+      goalFlag = { x: 2550, y: floorY - 60, w: 32, h: 60 };
+    }
+    else if (stage === 6) {
+      // 🌊 Stage 6: Water Trench with Updraft Geysers
+      platforms.push({ x: 0, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 500, y: floorY - 100, w: 140, h: 20 });
+      platforms.push({ x: 900, y: floorY - 120, w: 150, h: 20 });
+      platforms.push({ x: 1300, y: floorY, w: 350, h: 80 });
+      platforms.push({ x: 1900, y: floorY - 110, w: 150, h: 20 });
+      platforms.push({ x: 2300, y: floorY, w: 500, h: 80 });
+
+      geysers.push({ x: 380, y: floorY, w: 60, h: height });
+      geysers.push({ x: 740, y: floorY, w: 60, h: height });
+      geysers.push({ x: 1140, y: floorY, w: 60, h: height });
+      geysers.push({ x: 1750, y: floorY, w: 60, h: height });
+      geysers.push({ x: 2140, y: floorY, w: 60, h: height });
+
+      enemies.push(createEnemy(540, floorY - 126, 'water', 500, 620));
+      enemies.push(createEnemy(940, floorY - 146, 'pufferFish', 900, 1030));
+      enemies.push(createEnemy(1400, floorY - 26, 'water', 1320, 1600));
+      enemies.push(createEnemy(1940, floorY - 136, 'pufferFish', 1900, 2030));
+      goalFlag = { x: 2650, y: floorY - 60, w: 32, h: 60 };
+    }
+    else if (stage === 7) {
+      // 🍗 Stage 7: Crumbling Nugget Blocks over Lava Chasms
+      platforms.push({ x: 0, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 380, y: floorY - 60, w: 90, h: 20, isCrumbling: true, crumbleTimer: 55 });
+      platforms.push({ x: 530, y: floorY - 110, w: 90, h: 20, isCrumbling: true, crumbleTimer: 55 });
+      platforms.push({ x: 680, y: floorY - 60, w: 90, h: 20, isCrumbling: true, crumbleTimer: 55 });
+      platforms.push({ x: 860, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 1260, y: floorY - 70, w: 90, h: 20, isCrumbling: true, crumbleTimer: 55 });
+      platforms.push({ x: 1420, y: floorY - 120, w: 90, h: 20, isCrumbling: true, crumbleTimer: 55 });
+      platforms.push({ x: 1580, y: floorY - 60, w: 90, h: 20, isCrumbling: true, crumbleTimer: 55 });
+      platforms.push({ x: 1780, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 2180, y: floorY - 80, w: 100, h: 20, isCrumbling: true, crumbleTimer: 55 });
+      platforms.push({ x: 2360, y: floorY, w: 500, h: 80 });
+
+      enemies.push(createEnemy(940, floorY - 26, 'nugget', 880, 1120));
+      enemies.push(createEnemy(1020, floorY - 26, 'bbqSaucer', 880, 1120));
+      enemies.push(createEnemy(1850, floorY - 26, 'nugget', 1800, 2040));
+      enemies.push(createEnemy(2450, floorY - 26, 'bbqSaucer', 2380, 2750));
+      goalFlag = { x: 2700, y: floorY - 60, w: 32, h: 60 };
+    }
+    else if (stage === 8) {
+      // 🎡 Stage 8: Rotating Ferris Wheel Burger Carousels
+      platforms.push({ x: 0, y: floorY, w: 300, h: 80 });
+      carousels.push({ cx: 520, cy: floorY - 100, radius: 90, angle: 0, speed: 0.02, count: 3, platW: 75, platH: 18 });
+      platforms.push({ x: 760, y: floorY - 80, w: 160, h: 20 });
+      carousels.push({ cx: 1140, cy: floorY - 100, radius: 95, angle: 0, speed: -0.022, count: 3, platW: 75, platH: 18 });
+      platforms.push({ x: 1400, y: floorY, w: 300, h: 80 });
+      carousels.push({ cx: 1960, cy: floorY - 100, radius: 100, angle: 0, speed: 0.025, count: 3, platW: 80, platH: 18 });
+      platforms.push({ x: 2240, y: floorY, w: 550, h: 80 });
+
+      enemies.push(createEnemy(790, floorY - 106, 'burger', 760, 900));
+      enemies.push(createEnemy(830, floorY - 106, 'pickleFlyer', 760, 900));
+      enemies.push(createEnemy(1480, floorY - 26, 'burger', 1420, 1670));
+      enemies.push(createEnemy(2360, floorY - 26, 'pickleFlyer', 2260, 2700));
+      goalFlag = { x: 2650, y: floorY - 60, w: 32, h: 60 };
+    }
+    else if (stage === 9) {
+      // ⚡ Stage 9: Sizzling Push/Pull Conveyor Belts Over Magma
+      platforms.push({ x: 0, y: floorY, w: 300, h: 80 });
+      platforms.push({ x: 380, y: floorY - 50, w: 260, h: 20, isConveyor: true, conveyorSpeed: 3.2 });
+      platforms.push({ x: 720, y: floorY, w: 280, h: 80 });
+      platforms.push({ x: 1080, y: floorY - 60, w: 280, h: 20, isConveyor: true, conveyorSpeed: -3.2 }); // Reverse!
+      platforms.push({ x: 1460, y: floorY - 110, w: 160, h: 20 });
+      platforms.push({ x: 1720, y: floorY - 60, w: 320, h: 20, isConveyor: true, conveyorSpeed: 3.8 });
+      platforms.push({ x: 2150, y: floorY, w: 600, h: 80 });
+
+      enemies.push(createEnemy(760, floorY - 26, 'burger', 730, 960));
+      enemies.push(createEnemy(840, floorY - 26, 'lavaBurger', 730, 960));
+      enemies.push(createEnemy(1480, floorY - 136, 'burger', 1460, 1600));
+      enemies.push(createEnemy(2280, floorY - 26, 'lavaBurger', 2180, 2650));
+      goalFlag = { x: 2650, y: floorY - 60, w: 32, h: 60 };
+    }
+    else {
+      // 👹 STAGE 10: MONSTER BOSS ARENA
+      platforms.push({ x: 0, y: floorY, w: 1500, h: 80 });
+      platforms.push({ x: 180, y: floorY - 80, w: 160, h: 20 });
+      platforms.push({ x: 450, y: floorY - 150, w: 200, h: 20 });
+      platforms.push({ x: 780, y: floorY - 80, w: 160, h: 20 });
+      carousels.push({ cx: 1150, cy: floorY - 110, radius: 80, angle: 0, speed: 0.02, count: 2, platW: 75, platH: 18 });
+
+      boss = {
+        x: 950, y: floorY - 110, w: 100, h: 100,
+        vx: -2.0, vy: 0, hp: 35, maxHp: 35,
+        minX: 380, maxX: 1200,
+        jumpTimer: 90, shootTimer: 45
+      };
+      goalFlag = null;
+    }
+  }
+
+  function createEnemy(x, y, type, minX, maxX) {
+    let isFlyer = (type === 'pickleFlyer' || type === 'portalDrone');
+    return {
+      x, y, type, minX, maxX,
+      w: type === 'stretch' ? 24 : 32,
+      h: type === 'stretch' ? 44 : 26,
+      vx: (type === 'snake' ? 2.5 : (type === 'cheeseBite' ? 2.0 : 1.4)) * (Math.random() > 0.5 ? 1 : -1),
+      vy: 0,
+      hp: (type === 'burger' || type === 'lavaBurger') ? 2 : 1,
+      timer: Math.floor(Math.random() * 60),
+      stretchScale: 1,
+      isFlyer: isFlyer
+    };
+  }
+
+  function shoot() {
+    if (state !== 'PLAYING') return;
+    fireballs.push({
+      x: player.facingRight ? player.x + player.w : player.x - 12,
+      y: player.y + player.h / 2 - 4,
+      vx: player.facingRight ? 8.5 : -8.5,
+      r: 7
+    });
+    createSparks(player.x + player.w / 2, player.y + player.h / 2, '#F59E0B', 4);
+  }
+
+  function fireCharge() {
+    if (state !== 'PLAYING' || player.chargeCooldown > 0 || player.isCharging) return;
+    player.isCharging = true;
+    player.chargeTimer = 18;
+    player.chargeCooldown = 90;
+    player.vy = -2.0;
+    player.vx = player.facingRight ? 12.0 : -12.0;
+    createSparks(player.x, player.y, '#FDE047', 20);
+  }
+
+  function startGame() {
+    resize();
+    state = 'PLAYING';
+    score = 0;
+    player.hp = 3;
+    player.chargeCooldown = 0;
+    hpText.innerText = player.hp;
+    overlay.style.display = 'none';
+    buildStage(1);
+  }
+
+  function hitPlayer() {
+    if (player.invuln > 0 || player.isCharging) return;
+    player.hp -= 1;
+    player.invuln = 60;
+    hpText.innerText = player.hp;
+    player.vy = -5;
+    player.vx = player.facingRight ? -4 : 4;
+    createSparks(player.x, player.y, '#EF4444', 16);
+
+    if (player.hp <= 0) {
+      state = 'GAMEOVER';
+      overlayTitle.innerText = '💀 DEFEATED!';
+      overlaySub.innerHTML = `You reached <b>${THEMES[stage-1].name}</b>!<br>Final Score: <b>${score}</b>`;
+      actionBtn.innerText = 'TRY AGAIN';
+      overlay.style.display = 'flex';
+    }
+  }
+
+  function winGame() {
+    state = 'WIN';
+    overlayTitle.innerText = '👑 VICTORY!';
+    overlaySub.innerHTML = `Dean conquered all 10 unique realms!<br>Final Score: <b>${score}</b>!`;
+    actionBtn.innerText = 'PLAY AGAIN';
+    overlay.style.display = 'flex';
+  }
+
+  function createSparks(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        x: x, y: y,
+        vx: (Math.random() - 0.5) * 6,
+        vy: (Math.random() - 0.5) * 6,
+        r: Math.random() * 4 + 2,
+        color: color, alpha: 1
+      });
+    }
+  }
+
+  function update() {
+    if (state !== 'PLAYING') return;
+    frame++;
+
+    if (player.chargeCooldown > 0) {
+      player.chargeCooldown--;
+      chargeText.innerText = Math.ceil(player.chargeCooldown / 30) + 's';
+      chargeText.style.color = '#94A3B8';
+    } else {
+      chargeText.innerText = 'READY!';
+      chargeText.style.color = '#FDE047';
+    }
+
+    if (player.isCharging) {
+      player.chargeTimer--;
+      createSparks(player.x + (player.facingRight ? 0 : player.w), player.y + player.h / 2, '#F59E0B', 2);
+      if (player.chargeTimer <= 0) {
+        player.isCharging = false;
+        player.vx *= 0.4;
+      }
+    }
+
+    if (!player.isCharging) {
+      if (keys.left) { player.vx = -player.speed; player.facingRight = false; }
+      else if (keys.right) { player.vx = player.speed; player.facingRight = true; }
+      else { player.vx *= 0.76; }
+    }
+
+    let inGeyser = false;
+    for (let g of geysers) {
+      if (player.x + player.w > g.x && player.x < g.x + g.w) {
+        player.vy = -7.5;
+        inGeyser = true;
+        createSparks(player.x + player.w / 2, player.y + player.h, '#38BDF8', 2);
+      }
+    }
+
+    if (keys.jump && player.grounded && !player.isCharging) {
+      player.vy = player.jumpPower;
+      player.grounded = false;
+    }
+
+    player.vy += (inGeyser || player.isCharging) ? 0.15 : player.gravity;
+    let oldY = player.y;
+    player.x += player.vx;
+    player.y += player.vy;
+
+    // Platform Collisions
+    player.grounded = false;
+    for (let i = platforms.length - 1; i >= 0; i--) {
+      let p = platforms[i];
+      if (player.x + player.w > p.x && player.x < p.x + p.w) {
+        if (oldY + player.h <= p.y + 12 && player.y + player.h >= p.y && player.vy >= 0) {
+          player.y = p.y - player.h;
+          player.vy = 0;
+          player.grounded = true;
+
+          if (p.isBouncy) {
+            player.vy = p.isElastic ? -15.5 : -14.0;
+            player.grounded = false;
+            createSparks(player.x + player.w / 2, p.y, '#38BDF8', 8);
+          }
+          if (p.isSlide) {
+            player.vx += 2.0;
+            createSparks(player.x, player.y + player.h, '#F59E0B', 1);
+          }
+          if (p.isConveyor) {
+            player.x += p.conveyorSpeed;
+          }
+          if (p.isCrumbling) {
+            p.crumbleTimer--;
+            p.x += (Math.random() - 0.5) * 3;
+            if (p.crumbleTimer <= 0) {
+              createSparks(p.x + p.w / 2, p.y, '#F87171', 14);
+              platforms.splice(i, 1);
+              continue;
+            }
+          }
+        }
+      }
+    }
+
+    // Moving Snake Platforms
+    for (let m of movingPlatforms) {
+      m.x += m.vx;
+      if (m.x < m.minX || m.x > m.maxX) m.vx *= -1;
+
+      if (player.x + player.w > m.x && player.x < m.x + m.w) {
+        if (oldY + player.h <= m.y + 12 && player.y + player.h >= m.y && player.vy >= 0) {
+          player.y = m.y - player.h;
+          player.vy = 0;
+          player.grounded = true;
+          player.x += m.vx;
+        }
+      }
+    }
+
+    // Carousel Platforms
+    for (let car of carousels) {
+      car.angle += car.speed;
+      for (let i = 0; i < car.count; i++) {
+        let a = car.angle + (i * (Math.PI * 2 / car.count));
+        let px = car.cx + Math.cos(a) * car.radius - car.platW / 2;
+        let py = car.cy + Math.sin(a) * car.radius - car.platH / 2;
+
+        if (player.x + player.w > px && player.x < px + car.platW) {
+          if (oldY + player.h <= py + 12 && player.y + player.h >= py && player.vy >= 0) {
+            player.y = py - player.h;
+            player.vy = 0;
+            player.grounded = true;
+            player.x += -Math.sin(a) * car.radius * car.speed;
+          }
+        }
+      }
+    }
+
+    // Warp Portals
+    for (let port of portals) {
+      if (Math.hypot((player.x + player.w / 2) - port.x, (player.y + player.h / 2) - port.y) < 35) {
+        player.x = port.targetX;
+        player.y = port.targetY;
+        player.vy = -3;
+        createSparks(port.targetX, port.targetY, '#00E5FF', 20);
+      }
+    }
+
+    // Bottomless Pit Check
+    let floorY = height - 70;
+    if (player.y > height + 80) {
+      hitPlayer();
+      player.x = 70;
+      player.y = floorY - player.h - 10;
+      player.vy = 0;
+      player.grounded = true;
+    }
+
+    if (player.invuln > 0) player.invuln--;
+
+    camX = player.x - width * 0.35;
+    if (camX < 0) camX = 0;
+
+    if (goalFlag && player.x + player.w > goalFlag.x) {
+      score += 400;
+      buildStage(stage + 1);
+    }
+
+    // Fireballs
+    for (let i = fireballs.length - 1; i >= 0; i--) {
+      let f = fireballs[i];
+      f.x += f.vx;
+
+      for (let j = enemies.length - 1; j >= 0; j--) {
+        let e = enemies[j];
+        if (f.x > e.x && f.x < e.x + e.w && f.y > e.y && f.y < e.y + e.h) {
+          e.hp -= 1;
+          createSparks(e.x + e.w / 2, e.y + e.h / 2, '#F59E0B', 10);
+          fireballs.splice(i, 1);
+          if (e.hp <= 0) {
+            score += 60;
+            enemies.splice(j, 1);
+          }
+          break;
+        }
+      }
+
+      if (boss && f.x > boss.x && f.x < boss.x + boss.w && f.y > boss.y && f.y < boss.y + boss.h) {
+        boss.hp -= 1;
+        createSparks(boss.x + boss.w / 2, boss.y + boss.h / 2, '#EF4444', 12);
+        fireballs.splice(i, 1);
+        score += 40;
+        if (boss.hp <= 0) {
+          score += 2000;
+          winGame();
+        }
+      }
+
+      if (f.x < camX - 50 || f.x > camX + width + 50) fireballs.splice(i, 1);
+    }
+
+    // Enemies
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      let e = enemies[i];
+      e.timer++;
+
+      if (e.type === 'cheese' || e.type === 'cheeseBite') {
+        e.x += e.vx;
+        if (e.timer % (e.type === 'cheeseBite' ? 45 : 65) === 0) e.vy = -6.5;
+        e.vy += 0.35;
+        e.y += e.vy;
+        if (e.y > floorY - e.h) { e.y = floorY - e.h; e.vy = 0; }
+      } 
+      else if (e.type === 'burger' || e.type === 'lavaBurger') {
+        e.x += e.vx;
+        if (e.timer % 75 === 0) {
+          enemyProjectiles.push({
+            x: e.x, y: e.y + 10, vx: e.vx > 0 ? 3.5 : -3.5, vy: -3,
+            gravity: 0.25, r: 6, color: e.type === 'lavaBurger' ? '#FF5722' : '#78350F'
+          });
+        }
+      }
+      else if (e.type === 'pickleFlyer' || e.type === 'portalDrone') {
+        e.x += e.vx * 1.2;
+        e.y += Math.sin(e.timer * 0.1) * 2;
+      }
+      else if (e.type === 'snake' || e.type === 'spittingCobra') {
+        e.x += e.vx * 1.4;
+        if (e.type === 'spittingCobra' && e.timer % 80 === 0) {
+          enemyProjectiles.push({
+            x: e.x, y: e.y + 6, vx: e.vx > 0 ? 5 : -5, vy: 0,
+            gravity: 0, r: 5, color: '#10B981'
+          });
+        }
+      }
+      else if (e.type === 'stretch' || e.type === 'elasticSlime') {
+        e.stretchScale = 1 + Math.sin(e.timer * 0.1) * 0.5;
+        e.x += e.vx * 0.6;
+      }
+      else if (e.type === 'door') {
+        if (e.timer % 70 === 0) {
+          enemyProjectiles.push({
+            x: e.x - 10, y: e.y + e.h / 2, vx: -6, vy: 0,
+            gravity: 0, r: 4, isLaser: true, color: '#00E5FF'
+          });
+        }
+      }
+      else if (e.type === 'water' || e.type === 'pufferFish') {
+        e.x += e.vx;
+        e.y += Math.sin(e.timer * 0.08) * 1.6;
+        if (e.timer % 60 === 0) {
+          enemyProjectiles.push({
+            x: e.x + e.w / 2, y: e.y + e.h, vx: 0, vy: 2.5,
+            gravity: 0.05, r: 5, color: '#22D3EE'
+          });
+        }
+      }
+      else if (e.type === 'nugget' || e.type === 'bbqSaucer') {
+        e.x += e.vx;
+        if (e.timer % 90 === 0) {
+          enemyProjectiles.push({
+            x: e.x, y: e.y, vx: (player.x - e.x) * 0.02, vy: -5,
+            gravity: 0.28, r: 6, color: '#DC2626'
+          });
+        }
+      }
+
+      if (e.x < e.minX || e.x > e.maxX) e.vx *= -1;
+
+      let curH = e.h * (e.stretchScale || 1);
+      if (player.x + player.w > e.x && player.x < e.x + e.w &&
+          player.y + player.h > e.y && player.y < e.y + curH) {
+        
+        if (player.isCharging) {
+          score += 100;
+          createSparks(e.x + e.w / 2, e.y + e.h / 2, '#FDE047', 15);
+          enemies.splice(i, 1);
+          continue;
+        }
+
+        if (player.vy > 0 && player.y + player.h < e.y + 14) {
+          player.vy = -6.5;
+          score += 75;
+          createSparks(e.x + e.w / 2, e.y, '#F59E0B', 10);
+          enemies.splice(i, 1);
+        } else {
+          hitPlayer();
+        }
+      }
+    }
+
+    // Projectiles
+    for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
+      let p = enemyProjectiles[i];
+      p.x += p.vx;
+      p.vy += p.gravity;
+      p.y += p.vy;
+
+      if (Math.hypot((player.x + player.w / 2) - p.x, (player.y + player.h / 2) - p.y) < player.w / 2 + p.r) {
+        hitPlayer();
+        enemyProjectiles.splice(i, 1);
+        continue;
+      }
+
+      if (p.x < camX - 100 || p.x > camX + width + 100 || p.y > height + 50) {
+        enemyProjectiles.splice(i, 1);
+      }
+    }
+
+    // Boss
+    if (boss) {
+      boss.x += boss.vx;
+      if (boss.x < boss.minX || boss.x > boss.maxX) boss.vx *= -1;
+
+      boss.shootTimer--;
+      if (boss.shootTimer <= 0) {
+        boss.shootTimer = 45;
+        enemyProjectiles.push({
+          x: boss.x + 10, y: boss.y + 30,
+          vx: -5.5, vy: (Math.random() - 0.5) * 2,
+          gravity: 0, r: 8, color: '#EF4444'
+        });
+      }
+
+      if (player.x + player.w > boss.x && player.x < boss.x + boss.w &&
+          player.y + player.h > boss.y && player.y < boss.y + boss.h) {
+        if (player.isCharging) {
+          boss.hp -= 2;
+          createSparks(boss.x + boss.w / 2, boss.y + boss.h / 2, '#FDE047', 15);
+          player.vx = player.facingRight ? -6 : 6;
+          player.isCharging = false;
+        } else {
+          hitPlayer();
+        }
+      }
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, width, height);
+
+    let curTheme = THEMES[stage - 1];
+
+    let skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+    skyGrad.addColorStop(0, curTheme.sky[0]);
+    skyGrad.addColorStop(1, curTheme.sky[1]);
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    if (curTheme.weather === 'lightning') {
+      lightningTimer++;
+      if (lightningTimer % 140 === 0) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+        ctx.fillRect(0, 0, width, height);
+      }
+    }
+
+    // Parallax Mountains
+    ctx.save();
+    ctx.fillStyle = curTheme.mtnFar;
+    ctx.beginPath();
+    ctx.moveTo(0, height);
+    let farOffset = camX * 0.15;
+    for (let x = 0; x <= width + 60; x += 60) {
+      let mtnY = height * 0.45 + Math.sin((x + farOffset) * 0.012) * 45;
+      ctx.lineTo(x, mtnY);
+    }
+    ctx.lineTo(width, height);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(-camX, 0);
+
+    // Flora Scenery
+    for (let f of floraObjects) {
+      if (f.x < camX - 100 || f.x > camX + width + 100) continue;
+
+      ctx.save();
+      ctx.translate(f.x, f.y);
+
+      if (f.type === 'cheeseMushrooms') {
+        ctx.fillStyle = '#D97706';
+        ctx.fillRect(-3, -f.h, 6, f.h);
+        ctx.fillStyle = '#F59E0B';
+        ctx.beginPath(); ctx.arc(0, -f.h, 16, Math.PI, 0); ctx.fill();
+      }
+      else if (f.type === 'palmTrees') {
+        ctx.fillStyle = '#78350F';
+        ctx.fillRect(-4, -f.h, 8, f.h);
+        ctx.fillStyle = '#10B981';
+        ctx.beginPath(); ctx.ellipse(0, -f.h, 24, 8, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      else if (f.type === 'jungleCanopy') {
+        ctx.fillStyle = '#064E3B';
+        ctx.fillRect(-5, -f.h, 10, f.h);
+        ctx.fillStyle = '#059669';
+        ctx.beginPath(); ctx.arc(0, -f.h, 22, 0, Math.PI * 2); ctx.fill();
+      }
+      else if (f.type === 'tendrils') {
+        ctx.strokeStyle = '#D946EF'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(Math.sin(frame * 0.05) * 15, -f.h / 2, 0, -f.h); ctx.stroke();
+      }
+      else if (f.type === 'crystals') {
+        ctx.fillStyle = '#38BDF8';
+        ctx.beginPath(); ctx.moveTo(0, -f.h); ctx.lineTo(10, 0); ctx.lineTo(-10, 0); ctx.closePath(); ctx.fill();
+      }
+      else if (f.type === 'corals') {
+        ctx.fillStyle = '#F43F5E';
+        ctx.fillRect(-3, -f.h, 6, f.h);
+        ctx.beginPath(); ctx.arc(0, -f.h, 10, 0, Math.PI * 2); ctx.fill();
+      }
+      else if (f.type === 'goldenPines') {
+        ctx.fillStyle = '#7F1D1D'; ctx.fillRect(-3, -f.h, 6, f.h);
+        ctx.fillStyle = '#EA580C';
+        ctx.beginPath(); ctx.moveTo(0, -f.h - 10); ctx.lineTo(16, -f.h + 16); ctx.lineTo(-16, -f.h + 16); ctx.closePath(); ctx.fill();
+      }
+      else {
+        ctx.fillStyle = '#27272A'; ctx.fillRect(-3, -f.h, 6, f.h);
+        ctx.fillStyle = '#18181B';
+        ctx.beginPath(); ctx.arc(0, -f.h, 14, 0, Math.PI * 2); ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    // Geysers
+    for (let g of geysers) {
+      let gGrad = ctx.createLinearGradient(g.x, 0, g.x + g.w, 0);
+      gGrad.addColorStop(0, 'rgba(34, 211, 238, 0.1)');
+      gGrad.addColorStop(0.5, 'rgba(34, 211, 238, 0.4)');
+      gGrad.addColorStop(1, 'rgba(34, 211, 238, 0.1)');
+      ctx.fillStyle = gGrad;
+      ctx.fillRect(g.x, 0, g.w, g.h);
+    }
+
+    // Platforms
+    for (let p of platforms) {
+      ctx.fillStyle = p.isBouncy ? '#38BDF8' : (p.isSlide ? '#FBBF24' : (p.isConveyor ? '#EF4444' : curTheme.plat));
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = p.isBouncy ? '#E0F2FE' : curTheme.platTop;
+      ctx.fillRect(p.x, p.y, p.w, 6);
+    }
+
+    // Moving Snake Platforms
+    for (let m of movingPlatforms) {
+      ctx.fillStyle = '#059669';
+      ctx.fillRect(m.x, m.y, m.w, m.h);
+      ctx.fillStyle = '#34D399'; ctx.fillRect(m.x + 4, m.y + 4, m.w - 8, 4);
+    }
+
+    // Carousel Platforms
+    for (let car of carousels) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(car.cx, car.cy, car.radius, 0, Math.PI * 2); ctx.stroke();
+
+      for (let i = 0; i < car.count; i++) {
+        let a = car.angle + (i * (Math.PI * 2 / car.count));
+        let px = car.cx + Math.cos(a) * car.radius - car.platW / 2;
+        let py = car.cy + Math.sin(a) * car.radius - car.platH / 2;
+
+        ctx.fillStyle = '#D97706'; ctx.fillRect(px, py, car.platW, car.platH);
+        ctx.fillStyle = '#FDE68A'; ctx.fillRect(px, py, car.platW, 4);
+      }
+    }
+
+    // Portals
+    for (let port of portals) {
+      ctx.strokeStyle = '#00E5FF'; ctx.lineWidth = 3;
+      ctx.strokeRect(port.x - 14, port.y - 24, 28, 48);
+      ctx.fillStyle = 'rgba(0, 229, 255, 0.4)';
+      ctx.fillRect(port.x - 12, port.y - 22, 24, 44);
+    }
+
+    // Goal Flag
+    if (goalFlag) {
+      ctx.fillStyle = '#CBD5E1'; ctx.fillRect(goalFlag.x, goalFlag.y, 4, goalFlag.h);
+      ctx.fillStyle = '#10B981';
+      ctx.beginPath();
+      ctx.moveTo(goalFlag.x + 4, goalFlag.y);
+      ctx.lineTo(goalFlag.x + 28, goalFlag.y + 14);
+      ctx.lineTo(goalFlag.x + 4, goalFlag.y + 28);
+      ctx.fill();
+    }
+
+    // Fireballs
+    for (let f of fireballs) {
+      ctx.fillStyle = '#EF4444';
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Enemy Projectiles
+    for (let p of enemyProjectiles) {
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      if (p.isLaser) ctx.fillRect(p.x, p.y - 2, 20, 4);
+      else { ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); }
+    }
+
+    // Enemies
+    for (let e of enemies) {
+      ctx.save();
+      ctx.translate(e.x, e.y);
+
+      if (e.type === 'cheese' || e.type === 'cheeseBite') {
+        ctx.fillStyle = e.type === 'cheeseBite' ? '#FBBF24' : '#F59E0B';
+        ctx.beginPath(); ctx.moveTo(e.w, 0); ctx.lineTo(0, e.h); ctx.lineTo(e.w, e.h); ctx.closePath(); ctx.fill();
+      }
+      else if (e.type === 'burger' || e.type === 'lavaBurger') {
+        ctx.fillStyle = e.type === 'lavaBurger' ? '#991B1B' : '#D97706';
+        ctx.beginPath(); ctx.arc(e.w / 2, 8, 14, Math.PI, 0); ctx.fill();
+        ctx.fillStyle = e.type === 'lavaBurger' ? '#EF4444' : '#F59E0B'; ctx.fillRect(0, 12, e.w, 4);
+        ctx.fillStyle = '#78350F'; ctx.fillRect(2, 16, e.w - 4, 6);
+        ctx.fillStyle = '#D97706'; ctx.fillRect(3, 22, e.w - 6, 6);
+      }
+      else if (e.type === 'pickleFlyer') {
+        ctx.fillStyle = '#10B981';
+        ctx.beginPath(); ctx.ellipse(e.w / 2, e.h / 2, 12, 6, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      else if (e.type === 'snake' || e.type === 'spittingCobra') {
+        ctx.fillStyle = e.type === 'spittingCobra' ? '#EF4444' : '#10B981';
+        for (let s = 0; s < 4; s++) {
+          ctx.beginPath(); ctx.arc(s * 8 + 4, e.h / 2 + Math.sin(frame * 0.2 + s) * 3, 6, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      else if (e.type === 'stretch' || e.type === 'elasticSlime') {
+        ctx.scale(1, e.stretchScale);
+        ctx.fillStyle = '#D946EF';
+        ctx.fillRect(0, 0, e.w, e.h);
+      }
+      else if (e.type === 'door' || e.type === 'portalDrone') {
+        ctx.strokeStyle = '#00E5FF'; ctx.lineWidth = 3; ctx.strokeRect(0, 0, e.w, e.h);
+        ctx.fillStyle = 'rgba(0, 229, 255, 0.3)'; ctx.fillRect(3, 3, e.w - 6, e.h - 6);
+      }
+      else if (e.type === 'water' || e.type === 'pufferFish') {
+        ctx.fillStyle = e.type === 'pufferFish' ? '#FBBF24' : 'rgba(34, 211, 238, 0.85)';
+        ctx.beginPath(); ctx.arc(e.w / 2, 10, 12, 0, Math.PI * 2); ctx.fill();
+      }
+      else if (e.type === 'nugget' || e.type === 'bbqSaucer') {
+        ctx.fillStyle = e.type === 'bbqSaucer' ? '#7F1D1D' : '#EA580C';
+        ctx.beginPath(); ctx.ellipse(e.w / 2, e.h / 2, e.w / 2, e.h / 2, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Boss
+    if (boss) {
+      ctx.save();
+      ctx.translate(boss.x, boss.y);
+      ctx.fillStyle = '#18181B';
+      ctx.beginPath(); ctx.ellipse(boss.w / 2, boss.h / 2, boss.w / 2, boss.h / 2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#EF4444';
+      ctx.beginPath();
+      ctx.arc(boss.w / 2 - 18, 32, 6, 0, Math.PI * 2);
+      ctx.arc(boss.w / 2, 26, 7, 0, Math.PI * 2);
+      ctx.arc(boss.w / 2 + 18, 32, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      ctx.fillRect(0, -22, boss.w, 8);
+      ctx.fillStyle = '#EF4444';
+      ctx.fillRect(0, -22, (boss.hp / boss.maxHp) * boss.w, 8);
+      ctx.restore();
+    }
+
+    // Dragon
+    if (player.invuln % 6 < 3) {
+      ctx.save();
+      ctx.translate(player.x + player.w / 2, player.y + player.h / 2);
+      if (!player.facingRight) ctx.scale(-1, 1);
+
+      if (player.isCharging) {
+        ctx.fillStyle = 'rgba(253, 224, 71, 0.6)';
+        ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.fill();
+      }
+
+      ctx.fillStyle = '#15803D';
+      ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(-24, -4); ctx.lineTo(-22, 4); ctx.closePath(); ctx.fill();
+
+      ctx.fillStyle = '#16A34A';
+      ctx.beginPath(); ctx.ellipse(0, 0, 16, 11, 0, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = '#86EFAC';
+      ctx.beginPath(); ctx.ellipse(-2, 3, 10, 6, 0, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = '#15803D';
+      ctx.beginPath(); ctx.arc(12, -4, 9, 0, Math.PI * 2); ctx.arc(18, -2, 6, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath(); ctx.moveTo(8, -10); ctx.lineTo(4, -18); ctx.lineTo(13, -10); ctx.fill();
+
+      ctx.fillStyle = '#FFF';
+      ctx.beginPath(); ctx.arc(14, -5, 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#000';
+      ctx.beginPath(); ctx.arc(15.5, -5, 1.8, 0, Math.PI * 2); ctx.fill();
+
+      let wingY = Math.sin(frame * 0.25) * 8;
+      ctx.fillStyle = '#4ADE80';
+      ctx.beginPath(); ctx.moveTo(-4, -2); ctx.lineTo(-12, -18 + wingY); ctx.lineTo(4, -13 + wingY); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      let pt = particles[i];
+      pt.x += pt.vx;
+      pt.y += pt.vy;
+      pt.alpha -= 0.04;
+      ctx.fillStyle = pt.color;
+      ctx.globalAlpha = Math.max(pt.alpha, 0);
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      if (pt.alpha <= 0) particles.splice(i, 1);
+    }
+
+    ctx.restore();
+
+    // Weather Particles
+    for (let w of weatherParticles) {
+      w.x += w.vx;
+      w.y += w.vy;
+
+      if (w.y > height) w.y = 0;
+      if (w.y < 0) w.y = height;
+      if (w.x > width) w.x = 0;
+      if (w.x < 0) w.x = width;
+
+      ctx.fillStyle = curTheme.weather === 'snow' ? '#FFF' : (curTheme.weather === 'rain' ? '#38BDF8' : (curTheme.weather === 'embers' ? '#F97316' : '#22D3EE'));
+      ctx.beginPath(); ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>
